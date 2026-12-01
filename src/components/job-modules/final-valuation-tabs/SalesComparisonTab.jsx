@@ -838,10 +838,10 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
   // Build the same search_criteria payload handleSaveResultSet writes, so
   // auto-created rows can be re-opened and re-Evaluated without losing the
   // subject-selection chips or comp filters.
-  const buildSearchCriteriaPayload = () => ({
+  const buildSearchCriteriaPayload = (manualOverride = null) => ({
     ...compFilters,
     subject_selection: {
-      manualProperties,
+      manualProperties: manualOverride || manualProperties,
       subjectVCS,
       subjectTypeUse,
     },
@@ -877,7 +877,7 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
   // Auto-create a result set row for a fresh Evaluate. Returns the new row's
   // id (or null on failure). Sets activeResultSetId/Name as a side effect so
   // subsequent "Evaluate and update" calls in Detailed update in place.
-  const autoCreateResultSet = async (resultsArr, scopeSubjects, totalResidentialCount = 0) => {
+  const autoCreateResultSet = async (resultsArr, scopeSubjects, totalResidentialCount = 0, manualOverride = null) => {
     if (!jobData?.id || !resultsArr || resultsArr.length === 0) return null;
     try {
       const desired = buildDefaultResultSetName(scopeSubjects || resultsArr.map(r => r.subject), totalResidentialCount);
@@ -888,7 +888,7 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
           job_id: jobData.id,
           name: uniqueName,
           adjustment_bracket: compFilters.adjustmentBracket,
-          search_criteria: buildSearchCriteriaPayload(),
+          search_criteria: buildSearchCriteriaPayload(manualOverride),
           results: serializeResultsForSave(resultsArr),
         })
         .select('id, name')
@@ -2466,6 +2466,24 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
       }
     } catch (_) { /* non-critical */ }
 
+    // A typed Block/Lot row that was never turned into a chip (no Enter / Qual blur)
+    // used to be ignored, so Evaluate silently ran the whole town.
+    const typedKeys = pendingBlockLotRows
+      .filter(r => (r.block || '').trim() && (r.lot || '').trim())
+      .map(r => `${r.block.trim()}-${r.lot.trim()}${(r.qualifier || '').trim() ? `-${r.qualifier.trim()}` : ''}`);
+    const halfTyped = pendingBlockLotRows.some(r =>
+      ((r.block || '').trim() || (r.lot || '').trim()) && !((r.block || '').trim() && (r.lot || '').trim())
+    );
+    if (halfTyped) {
+      alert('A Block/Lot row is missing its Block or Lot. Finish it or remove it before evaluating.');
+      return;
+    }
+    const effectiveManualProperties = [...new Set([...manualProperties, ...typedKeys])];
+    if (typedKeys.length > 0) {
+      setManualProperties(effectiveManualProperties);
+      setPendingBlockLotRows(prev => prev.filter(r => !((r.block || '').trim() && (r.lot || '').trim())));
+    }
+
     cancelEvaluationRef.current = false;
     setIsEvaluating(true);
     setEvaluationProgress({ current: 0, total: 0 });
@@ -2481,11 +2499,11 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
 
       let subjects = [];
 
-      if (manualProperties.length > 0) {
+      if (effectiveManualProperties.length > 0) {
         // Use manually entered properties (match by block/lot/qualifier, same as detailed tab)
         // For multi-card properties, prefer the main card only
         const subjectsByBaseKey = {};
-        manualProperties.forEach(key => {
+        effectiveManualProperties.forEach(key => {
           const parts = key.split('-');
           const block = (parts[0] || '').trim().toUpperCase();
           const lot = (parts[1] || '').trim().toUpperCase();
@@ -3354,7 +3372,7 @@ const SalesComparisonTab = ({ jobData, properties, hpiData, marketLandData = {},
           if (updateError) throw updateError;
           await loadSavedResultSets();
         } else {
-          await autoCreateResultSet(mergedResults, scopeSubjects, totalResidentialCount);
+          await autoCreateResultSet(mergedResults, scopeSubjects, totalResidentialCount, effectiveManualProperties);
         }
       } catch (autoErr) {
         console.warn('Auto-save result set after Evaluate failed (non-fatal):', autoErr);
