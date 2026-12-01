@@ -425,7 +425,6 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
       title: { font: { ...FONT, sz: 12, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } },
       header: {
         font: { ...FONT, bold: true },
-        fill: { patternType: 'solid', fgColor: { rgb: 'D3D3D3' } },
         alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
         border: { bottom: thin }
       },
@@ -456,17 +455,23 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
     const rows = [
       { label: 'Class 1', cc: cur.class_1_count, cv: cur.class_1_total, pc: proj['1'].count, pv: proj['1'].total },
       { label: 'Abatements', sub: true, cv: -cur.class_1_abatements, pv: 0 },
+      { spacer: true },
       { label: 'Class 2', cc: cur.class_2_count, cv: cur.class_2_total, pc: proj['2'].count, pv: proj['2'].total },
       { label: 'Abatements', sub: true, cv: -cur.class_2_abatements, pv: 0 },
+      { spacer: true },
       { label: "Class 3A's (NET)", cc: cur.class_3a_count, cv: cur.class_3a_total, pc: proj['3A'].count, pv: proj['3A'].total },
+      { spacer: true },
       { label: "Class 3B's", cc: cur.class_3b_count, cv: cur.class_3b_total, pc: proj['3B'].count, pv: proj['3B'].total },
+      { spacer: true },
       { label: 'Class 4A,B,C (NET)', cc: cur.class_4_count, cv: cur.class_4_total, pc: proj['4ABC'].count, pv: proj['4ABC'].total, class4: true },
       { label: 'Abatements', sub: true, cv: -cur.class_4_abatements, pv: 0, class4: true },
+      { spacer: true },
       { label: '6A,B,C', cc: cur.class_6_count, cv: cur.class_6_total, pc: proj['6ABC'].count, pv: proj['6ABC'].total }
     ];
 
-    const firstRow = 4;
+    const firstRow = 5;
     rows.forEach((r, i) => {
+      if (r.spacer) return;
       const n = firstRow + i;
       put(ws1, `A${n}`, txt(r.label), r.sub ? styles.subLabel : styles.label);
       if (!r.sub) {
@@ -481,9 +486,9 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
       }
     });
     const lastRow = firstRow + rows.length - 1;
-    const totalRow = lastRow + 1;
+    const totalRow = lastRow + 2;
     const commercialRow = totalRow + 2;
-    const countCells = (col) => rows.map((r, i) => (r.sub ? null : `${col}${firstRow + i}`)).filter(Boolean).join('+');
+    const countCells = (col) => rows.map((r, i) => (r.sub || r.spacer ? null : `${col}${firstRow + i}`)).filter(Boolean).join('+');
     const class4Rows = rows.map((r, i) => (r.class4 ? firstRow + i : null)).filter(Boolean);
 
     const curTotal = currentYearCalculatedTotals.totalTotal;
@@ -514,12 +519,12 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
     put(ws2, 'A1', txt(`Tax Rate Calculator — ${jobLabel}`), styles.title);
     put(ws2, 'A3', txt('Budget'), styles.label);
     put(ws2, 'C3', num(localRateCalc.budget), styles.value, '$#,##0.00');
-    put(ws2, 'A4', txt('Current Rate'), styles.label);
-    put(ws2, 'C4', num(localRateCalc.currentRate), styles.value, '0.000');
+    put(ws2, 'A5', txt('Current Rate'), styles.label);
+    put(ws2, 'C5', num(localRateCalc.currentRate), styles.value, '0.000');
 
-    put(ws2, 'A6', txt('Projected Ratables by Class'), styles.header);
-    put(ws2, 'B6', txt(''), styles.header);
-    put(ws2, 'C6', txt('Net Taxable Value'), styles.header);
+    put(ws2, 'A7', txt('Projected Ratables by Class'), styles.header);
+    put(ws2, 'B7', txt(''), styles.header);
+    put(ws2, 'C7', txt('Net Taxable Value'), styles.header);
     const classLines = [
       ["Class 1's", 'Class 1', proj['1'].total],
       ["Class 2's", 'Class 2', proj['2'].total],
@@ -529,7 +534,7 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
       ['6A,B,C', '6A,B,C', proj['6ABC'].total]
     ];
     classLines.forEach(([label, source, value], i) => {
-      const n = 7 + i;
+      const n = 9 + i * 2;
       put(ws2, `A${n}`, txt(label), styles.label);
       put(ws2, `C${n}`, fx(projRef(source), value), styles.value, CURRENCY);
     });
@@ -537,20 +542,20 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
     const bufferPct = (localRateCalc.bufferForLoss || 0) / 100;
     const bufferAmt = projTotal * bufferPct;
     const netRatables = projTotal - bufferAmt;
-    put(ws2, 'A14', txt('Total Ratables'), styles.totalLabel);
-    put(ws2, 'B14', txt(''), styles.totalValue);
-    put(ws2, 'C14', fx(`${rc}E${totalRow}`, projTotal), styles.totalValue, CURRENCY);
-    put(ws2, 'A15', txt('Buffer for Loss'), styles.label);
-    put(ws2, 'B15', num(bufferPct), styles.value, PCT);
-    put(ws2, 'C15', fx('C14*B15', bufferAmt), styles.value, CURRENCY);
-    put(ws2, 'A16', txt('Net Ratables'), styles.totalLabel);
-    put(ws2, 'B16', txt(''), styles.totalValue);
-    put(ws2, 'C16', fx('C14-C15', netRatables), styles.totalValue, CURRENCY);
-    put(ws2, 'A18', txt('Estimated Rate'), { ...styles.label, font: { ...FONT, sz: 12, bold: true } });
-    put(ws2, 'C18', fx('IF(C16=0,0,C3/C16*100)', netRatables ? (localRateCalc.budget / netRatables) * 100 : 0),
+    put(ws2, 'A21', txt('Total Ratables'), styles.totalLabel);
+    put(ws2, 'B21', txt(''), styles.totalValue);
+    put(ws2, 'C21', fx(`${rc}E${totalRow}`, projTotal), styles.totalValue, CURRENCY);
+    put(ws2, 'A23', txt('Buffer for Loss'), styles.label);
+    put(ws2, 'B23', num(bufferPct), styles.value, PCT);
+    put(ws2, 'C23', fx('C21*B23', bufferAmt), styles.value, CURRENCY);
+    put(ws2, 'A25', txt('Net Ratables'), styles.totalLabel);
+    put(ws2, 'B25', txt(''), styles.totalValue);
+    put(ws2, 'C25', fx('C21-C23', netRatables), styles.totalValue, CURRENCY);
+    put(ws2, 'A27', txt('Estimated Rate'), { ...styles.label, font: { ...FONT, sz: 12, bold: true } });
+    put(ws2, 'C27', fx('IF(C25=0,0,C3/C25*100)', netRatables ? (localRateCalc.budget / netRatables) * 100 : 0),
       { ...styles.value, font: { ...FONT, sz: 12, bold: true } }, '0.000');
 
-    ws2['!ref'] = 'A1:C18';
+    ws2['!ref'] = 'A1:C27';
     ws2['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 22 }];
     ws2['!rows'] = [{ hpt: 20 }];
     XLSX.utils.book_append_sheet(workbook, ws2, 'Rate Calculator');
