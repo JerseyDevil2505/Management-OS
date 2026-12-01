@@ -735,11 +735,6 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                     </div>
                     <div className="text-base text-right px-2 py-1 bg-gray-100 rounded border border-gray-300">
                       {formatAvgAsmt(currentYearCalculatedTotals.totalTotal)}
-                      {currentYearCalculatedTotals.totalAbatements > 0 && (
-                        <div className="text-[10px] font-normal text-gray-500">
-                          net of {formatAvgAsmt(currentYearCalculatedTotals.totalAbatements)} abatements
-                        </div>
-                      )}
                     </div>
                   </div>
 
