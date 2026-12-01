@@ -458,6 +458,7 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
       { spacer: true },
       { label: 'Class 2', cc: cur.class_2_count, cv: cur.class_2_total, pc: proj['2'].count, pv: proj['2'].total },
       { label: 'Abatements', sub: true, cv: -cur.class_2_abatements, pv: 0 },
+      { label: 'Average Assessment', avgOf: -2 },
       { spacer: true },
       { label: "Class 3A's (NET)", cc: cur.class_3a_count, cv: cur.class_3a_total, pc: proj['3A'].count, pv: proj['3A'].total },
       { spacer: true },
@@ -473,6 +474,18 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
     rows.forEach((r, i) => {
       if (r.spacer) return;
       const n = firstRow + i;
+      if (r.avgOf) {
+        const src = rows[i + r.avgOf];
+        const s = n + r.avgOf;
+        const curAvg = src.cc ? src.cv / src.cc : 0;
+        const projAvg = src.pc ? src.pv / src.pc : 0;
+        put(ws1, `A${n}`, txt(r.label), styles.subLabel);
+        put(ws1, `C${n}`, fx(`IF(B${s}=0,0,C${s}/B${s})`, curAvg), styles.value, CURRENCY);
+        put(ws1, `E${n}`, fx(`IF(D${s}=0,0,E${s}/D${s})`, projAvg), styles.value, CURRENCY);
+        put(ws1, `F${n}`, fx(`E${n}-C${n}`, projAvg - curAvg), styles.value, CURRENCY);
+        put(ws1, `G${n}`, fx(`IF(C${n}=0,0,F${n}/C${n})`, curAvg ? (projAvg - curAvg) / curAvg : 0), styles.value, PCT);
+        return;
+      }
       put(ws1, `A${n}`, txt(r.label), r.sub ? styles.subLabel : styles.label);
       if (!r.sub) {
         put(ws1, `B${n}`, num(r.cc), styles.value, COUNT);
@@ -488,16 +501,17 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
     const lastRow = firstRow + rows.length - 1;
     const totalRow = lastRow + 2;
     const commercialRow = totalRow + 2;
-    const countCells = (col) => rows.map((r, i) => (r.sub || r.spacer ? null : `${col}${firstRow + i}`)).filter(Boolean).join('+');
+    const countCells = (col) => rows.map((r, i) => (r.sub || r.spacer || r.avgOf ? null : `${col}${firstRow + i}`)).filter(Boolean).join('+');
+    const valueCells = (col) => rows.map((r, i) => (r.spacer || r.avgOf ? null : `${col}${firstRow + i}`)).filter(Boolean).join(',');
     const class4Rows = rows.map((r, i) => (r.class4 ? firstRow + i : null)).filter(Boolean);
 
     const curTotal = currentYearCalculatedTotals.totalTotal;
     const projTotal = proj.totalTotal;
     put(ws1, `A${totalRow}`, txt('Total Ratables'), styles.totalLabel);
     put(ws1, `B${totalRow}`, fx(countCells('B'), currentYearCalculatedTotals.totalCount), styles.totalValue, COUNT);
-    put(ws1, `C${totalRow}`, fx(`SUM(C${firstRow}:C${lastRow})`, curTotal), styles.totalValue, CURRENCY);
+    put(ws1, `C${totalRow}`, fx(`SUM(${valueCells('C')})`, curTotal), styles.totalValue, CURRENCY);
     put(ws1, `D${totalRow}`, fx(countCells('D'), proj.totalCount), styles.totalValue, COUNT);
-    put(ws1, `E${totalRow}`, fx(`SUM(E${firstRow}:E${lastRow})`, projTotal), styles.totalValue, CURRENCY);
+    put(ws1, `E${totalRow}`, fx(`SUM(${valueCells('E')})`, projTotal), styles.totalValue, CURRENCY);
     put(ws1, `F${totalRow}`, fx(`E${totalRow}-C${totalRow}`, projTotal - curTotal), styles.totalValue, CURRENCY);
     put(ws1, `G${totalRow}`, fx(`IF(C${totalRow}=0,0,F${totalRow}/C${totalRow})`, curTotal ? (projTotal - curTotal) / curTotal : 0), styles.totalValue, PCT);
 
@@ -714,6 +728,13 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                         className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6 text-red-600"
                       />
                     </div>
+                    <div className="grid grid-cols-3 gap-2 items-center text-xs text-gray-600 pl-4">
+                      <div className="py-1">Average Assessment</div>
+                      <div></div>
+                      <div className="text-right px-2 py-1 h-6 flex items-center justify-end">
+                        {formatAvgAsmt(localCurrentYear.class_2_count > 0 ? localCurrentYear.class_2_total / localCurrentYear.class_2_count : 0)}
+                      </div>
+                    </div>
                   </div>
 
                   {/* Class 3A's */}
@@ -866,6 +887,19 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                       <div className="text-right px-2 py-1 h-6 flex items-center justify-end">0</div>
                       <div></div>
                       <div></div>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 items-center text-xs text-gray-600 pl-4">
+                      <div className="py-1">Average Assessment</div>
+                      <div></div>
+                      <div className="text-right px-2 py-1 h-6 flex items-center justify-end">
+                        {formatAvgAsmt(projectedRatableBase['2'].count > 0 ? projectedRatableBase['2'].total / projectedRatableBase['2'].count : 0)}
+                      </div>
+                      <div className="text-right px-2 py-1 h-6 flex items-center justify-end">
+                        {formatPercentChange(
+                          projectedRatableBase['2'].count > 0 ? projectedRatableBase['2'].total / projectedRatableBase['2'].count : 0,
+                          localCurrentYear.class_2_count > 0 ? localCurrentYear.class_2_total / localCurrentYear.class_2_count : 0
+                        )}
+                      </div>
                     </div>
                   </div>
 
