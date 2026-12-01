@@ -416,79 +416,143 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
   const exportToExcel = () => {
     const workbook = XLSX.utils.book_new();
 
-    // Sheet 1: Ratable Comparison
-    const comparisonData = [
-      ['Ratable Base Comparison'],
-      [],
-      ['Current Ratable Base', '', '', '', 'Projected Ratable Base', '', '', '', 'DIFFERENCE'],
-      ['', 'Count', 'AVG ASMT', 'AVG TAX', '', 'Count', 'AVG ASMT', 'AVG TAX', ''],
-      ['Class 1', localCurrentYear.class_1_count, '', '', 'Class 1', projectedRatableBase['1'].count, '', '', ''],
-      ['Abatements', '', -localCurrentYear.class_1_abatements, '', 'Abatements', 0, '', '', ''],
-      ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
-      ['', '', localCurrentYear.class_1_total, '', '', '', projectedRatableBase['1'].total, '', ''],
-      ['Class 2', localCurrentYear.class_2_count, '', '', 'Class 2', projectedRatableBase['2'].count, '', '', ''],
-      ['Abatements', '', -localCurrentYear.class_2_abatements, '', 'Abatements', 0, '', '', ''],
-      ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
-      ['', '', localCurrentYear.class_2_total, '', '', '', projectedRatableBase['2'].total, '', ''],
-      ['Class 3A\'s', localCurrentYear.class_3a_count, '', '', 'Class 3A\'s', projectedRatableBase['3A'].count, '', '', ''],
-      ['Class 3A\'s (NET)', '', localCurrentYear.class_3a_total, '', 'Class 3A\'s (NET)', '', projectedRatableBase['3A'].total, '', ''],
-      ['Class 3B\'s', localCurrentYear.class_3b_count, '', '', 'Class 3B\'s', projectedRatableBase['3B'].count, '', '', ''],
-      ['Class 4A,B,C', localCurrentYear.class_4_count, '', '', 'Class 4A,B,C', projectedRatableBase['4ABC'].count, '', '', ''],
-      ['Abatements', '', -localCurrentYear.class_4_abatements, '', 'Abatements', 0, '', '', ''],
-      ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
-      ['Class 4\'s (NET)', '', localCurrentYear.class_4_total, '', 'Class 4\'s (NET)', '', projectedRatableBase['4ABC'].total, '', ''],
-      ['6A,B,C', localCurrentYear.class_6_count, '0 (Not/After Ratio Applied)', '', '6A,B,C', projectedRatableBase['6ABC'].count, '0 (Not/After Ratio Applied)', '', ''],
-      ['', '', '', '', '', '', '', '', ''],
-      ['Total Ratables', currentYearCalculatedTotals.totalCount, currentYearCalculatedTotals.totalTotal, '', 'Total Ratables', projectedRatableBase.totalCount, projectedRatableBase.totalTotal, '', ''],
-      ['', '', '', '', '', '', '', '', ''],
-      ['Commercial Base', '', currentYearCalculatedTotals.commercialBasePct, '', 'Commercial Base', '', '', '', '']
+    const FONT = { name: 'Leelawadee', sz: 10 };
+    const CURRENCY = '$#,##0;[Red]-$#,##0';
+    const COUNT = '#,##0';
+    const PCT = '0.00%';
+    const thin = { style: 'thin', color: { rgb: '000000' } };
+    const styles = {
+      title: { font: { ...FONT, sz: 12, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } },
+      header: {
+        font: { ...FONT, bold: true },
+        fill: { patternType: 'solid', fgColor: { rgb: 'D3D3D3' } },
+        alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+        border: { bottom: thin }
+      },
+      label: { font: { ...FONT, bold: true }, alignment: { horizontal: 'left', vertical: 'center' } },
+      subLabel: { font: { ...FONT, italic: true }, alignment: { horizontal: 'left', vertical: 'center', indent: 1 } },
+      value: { font: FONT, alignment: { horizontal: 'right', vertical: 'center' } },
+      totalLabel: { font: { ...FONT, bold: true }, alignment: { horizontal: 'left', vertical: 'center' }, border: { top: thin } },
+      totalValue: { font: { ...FONT, bold: true }, alignment: { horizontal: 'right', vertical: 'center' }, border: { top: thin } }
+    };
+
+    // Cells carry a cached value (v) so the sheet reads correctly before Excel recalculates.
+    const put = (ws, ref, cell, style, numFmt) => {
+      ws[ref] = { ...cell, s: numFmt ? { ...style, numFmt } : style };
+    };
+    const txt = (v) => ({ t: 's', v });
+    const num = (v) => ({ t: 'n', v: Number(v) || 0 });
+    const fx = (f, v) => ({ t: 'n', f, v: Number.isFinite(v) ? v : 0 });
+
+    // ---------------- Sheet 1: Ratable Comparison ----------------
+    const ws1 = {};
+    const jobLabel = `${jobData?.job_name || 'Job'}${jobData?.ccdd_code ? ` (${jobData.ccdd_code})` : ''}`;
+    put(ws1, 'A1', txt(`Ratable Base Comparison — ${jobLabel}`), styles.title);
+    ['Class', 'Current Count', 'Current Net Taxable Value', 'Projected Count', 'Projected Net Taxable Value', '$ Change', '% Change']
+      .forEach((h, i) => put(ws1, `${XLSX.utils.encode_col(i)}3`, txt(h), styles.header));
+
+    const cur = localCurrentYear;
+    const proj = projectedRatableBase;
+    const rows = [
+      { label: 'Class 1', cc: cur.class_1_count, cv: cur.class_1_total, pc: proj['1'].count, pv: proj['1'].total },
+      { label: 'Abatements', sub: true, cv: -cur.class_1_abatements, pv: 0 },
+      { label: 'Class 2', cc: cur.class_2_count, cv: cur.class_2_total, pc: proj['2'].count, pv: proj['2'].total },
+      { label: 'Abatements', sub: true, cv: -cur.class_2_abatements, pv: 0 },
+      { label: "Class 3A's (NET)", cc: cur.class_3a_count, cv: cur.class_3a_total, pc: proj['3A'].count, pv: proj['3A'].total },
+      { label: "Class 3B's", cc: cur.class_3b_count, cv: cur.class_3b_total, pc: proj['3B'].count, pv: proj['3B'].total },
+      { label: 'Class 4A,B,C (NET)', cc: cur.class_4_count, cv: cur.class_4_total, pc: proj['4ABC'].count, pv: proj['4ABC'].total, class4: true },
+      { label: 'Abatements', sub: true, cv: -cur.class_4_abatements, pv: 0, class4: true },
+      { label: '6A,B,C', cc: cur.class_6_count, cv: cur.class_6_total, pc: proj['6ABC'].count, pv: proj['6ABC'].total }
     ];
 
-    const ws1 = XLSX.utils.aoa_to_sheet(comparisonData);
+    const firstRow = 4;
+    rows.forEach((r, i) => {
+      const n = firstRow + i;
+      put(ws1, `A${n}`, txt(r.label), r.sub ? styles.subLabel : styles.label);
+      if (!r.sub) {
+        put(ws1, `B${n}`, num(r.cc), styles.value, COUNT);
+        put(ws1, `D${n}`, num(r.pc), styles.value, COUNT);
+      }
+      put(ws1, `C${n}`, num(r.cv), styles.value, CURRENCY);
+      put(ws1, `E${n}`, num(r.pv), styles.value, CURRENCY);
+      if (!r.sub) {
+        put(ws1, `F${n}`, fx(`E${n}-C${n}`, r.pv - r.cv), styles.value, CURRENCY);
+        put(ws1, `G${n}`, fx(`IF(C${n}=0,0,F${n}/C${n})`, r.cv ? (r.pv - r.cv) / r.cv : 0), styles.value, PCT);
+      }
+    });
+    const lastRow = firstRow + rows.length - 1;
+    const totalRow = lastRow + 1;
+    const commercialRow = totalRow + 2;
+    const countCells = (col) => rows.map((r, i) => (r.sub ? null : `${col}${firstRow + i}`)).filter(Boolean).join('+');
+    const class4Rows = rows.map((r, i) => (r.class4 ? firstRow + i : null)).filter(Boolean);
+
+    const curTotal = currentYearCalculatedTotals.totalTotal;
+    const projTotal = proj.totalTotal;
+    put(ws1, `A${totalRow}`, txt('Total Ratables'), styles.totalLabel);
+    put(ws1, `B${totalRow}`, fx(countCells('B'), currentYearCalculatedTotals.totalCount), styles.totalValue, COUNT);
+    put(ws1, `C${totalRow}`, fx(`SUM(C${firstRow}:C${lastRow})`, curTotal), styles.totalValue, CURRENCY);
+    put(ws1, `D${totalRow}`, fx(countCells('D'), proj.totalCount), styles.totalValue, COUNT);
+    put(ws1, `E${totalRow}`, fx(`SUM(E${firstRow}:E${lastRow})`, projTotal), styles.totalValue, CURRENCY);
+    put(ws1, `F${totalRow}`, fx(`E${totalRow}-C${totalRow}`, projTotal - curTotal), styles.totalValue, CURRENCY);
+    put(ws1, `G${totalRow}`, fx(`IF(C${totalRow}=0,0,F${totalRow}/C${totalRow})`, curTotal ? (projTotal - curTotal) / curTotal : 0), styles.totalValue, PCT);
+
+    const class4Sum = (col) => class4Rows.map(r => `${col}${r}`).join('+');
+    put(ws1, `A${commercialRow}`, txt('Commercial Base'), styles.label);
+    put(ws1, `C${commercialRow}`, fx(`IF(C${totalRow}=0,0,(${class4Sum('C')})/C${totalRow})`, currentYearCalculatedTotals.commercialBasePct / 100), styles.value, PCT);
+    put(ws1, `E${commercialRow}`, fx(`IF(E${totalRow}=0,0,(${class4Sum('E')})/E${totalRow})`, projTotal ? proj['4ABC'].total / projTotal : 0), styles.value, PCT);
+
+    ws1['!ref'] = `A1:G${commercialRow}`;
+    ws1['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 20 }, { wch: 14 }, { wch: 20 }, { wch: 16 }, { wch: 11 }];
+    ws1['!rows'] = [{ hpt: 20 }, {}, { hpt: 28 }];
     XLSX.utils.book_append_sheet(workbook, ws1, 'Ratable Comparison');
 
-    // Sheet 2: Rate Calculator
-    const netRatables = projectedRatableBase.totalTotal * (1 - localRateCalc.bufferForLoss / 100);
-    const estimatedRate = netRatables > 0 ? (localRateCalc.budget / netRatables) * 100 : 0;
+    // ---------------- Sheet 2: Rate Calculator ----------------
+    // Class values link back to the comparison sheet so edits there flow through.
+    const ws2 = {};
+    const rc = "'Ratable Comparison'!";
+    const projRef = (label) => `${rc}E${firstRow + rows.findIndex(r => r.label === label)}`;
+    put(ws2, 'A1', txt(`Tax Rate Calculator — ${jobLabel}`), styles.title);
+    put(ws2, 'A3', txt('Budget'), styles.label);
+    put(ws2, 'C3', num(localRateCalc.budget), styles.value, '$#,##0.00');
+    put(ws2, 'A4', txt('Current Rate'), styles.label);
+    put(ws2, 'C4', num(localRateCalc.currentRate), styles.value, '0.000');
 
-    const rateCalcDataSheet = [
-      ['Tax Rate Calculator'],
-      [],
-      ['BUDGET', localRateCalc.budget],
-      ['CURRENT RATE', localRateCalc.currentRate],
-      [],
-      ['Class 1\'s', projectedRatableBase['1'].total],
-      ['Abatements', 0],
-      ['Adjusted Abatements', 0],
-      ['', projectedRatableBase['1'].total],
-      [],
-      ['Class 2\'s', projectedRatableBase['2'].total],
-      ['Abatements', 0],
-      ['Adjusted Abatements', 0],
-      ['', projectedRatableBase['2'].total],
-      [],
-      ['Class 3A\'s', projectedRatableBase['3A'].total],
-      ['Abatements', 0],
-      ['Adjusted Abatements', 0],
-      ['', projectedRatableBase['3A'].total],
-      [],
-      ['Class 3B\'s', projectedRatableBase['3B'].total],
-      [],
-      ['Class 4A,B,C', projectedRatableBase['4ABC'].total],
-      ['Abatements', 0],
-      ['Adjusted Abatements', 0],
-      ['', projectedRatableBase['4ABC'].total],
-      [],
-      ['6A,B,C', projectedRatableBase['6ABC'].total],
-      [],
-      ['Total Ratables', projectedRatableBase.totalTotal],
-      ['Buffer for Loss', localRateCalc.bufferForLoss + '%', localRateCalc.bufferForLoss > 0 ? projectedRatableBase.totalTotal * (localRateCalc.bufferForLoss / 100) : 0],
-      ['Net Ratables', netRatables],
-      [],
-      ['Estimated Rate', estimatedRate.toFixed(3)]
+    put(ws2, 'A6', txt('Projected Ratables by Class'), styles.header);
+    put(ws2, 'B6', txt(''), styles.header);
+    put(ws2, 'C6', txt('Net Taxable Value'), styles.header);
+    const classLines = [
+      ["Class 1's", 'Class 1', proj['1'].total],
+      ["Class 2's", 'Class 2', proj['2'].total],
+      ["Class 3A's", "Class 3A's (NET)", proj['3A'].total],
+      ["Class 3B's", "Class 3B's", proj['3B'].total],
+      ['Class 4A,B,C', 'Class 4A,B,C (NET)', proj['4ABC'].total],
+      ['6A,B,C', '6A,B,C', proj['6ABC'].total]
     ];
+    classLines.forEach(([label, source, value], i) => {
+      const n = 7 + i;
+      put(ws2, `A${n}`, txt(label), styles.label);
+      put(ws2, `C${n}`, fx(projRef(source), value), styles.value, CURRENCY);
+    });
 
-    const ws2 = XLSX.utils.aoa_to_sheet(rateCalcDataSheet);
+    const bufferPct = (localRateCalc.bufferForLoss || 0) / 100;
+    const bufferAmt = projTotal * bufferPct;
+    const netRatables = projTotal - bufferAmt;
+    put(ws2, 'A14', txt('Total Ratables'), styles.totalLabel);
+    put(ws2, 'B14', txt(''), styles.totalValue);
+    put(ws2, 'C14', fx(`${rc}E${totalRow}`, projTotal), styles.totalValue, CURRENCY);
+    put(ws2, 'A15', txt('Buffer for Loss'), styles.label);
+    put(ws2, 'B15', num(bufferPct), styles.value, PCT);
+    put(ws2, 'C15', fx('C14*B15', bufferAmt), styles.value, CURRENCY);
+    put(ws2, 'A16', txt('Net Ratables'), styles.totalLabel);
+    put(ws2, 'B16', txt(''), styles.totalValue);
+    put(ws2, 'C16', fx('C14-C15', netRatables), styles.totalValue, CURRENCY);
+    put(ws2, 'A18', txt('Estimated Rate'), { ...styles.label, font: { ...FONT, sz: 12, bold: true } });
+    put(ws2, 'C18', fx('IF(C16=0,0,C3/C16*100)', netRatables ? (localRateCalc.budget / netRatables) * 100 : 0),
+      { ...styles.value, font: { ...FONT, sz: 12, bold: true } }, '0.000');
+
+    ws2['!ref'] = 'A1:C18';
+    ws2['!cols'] = [{ wch: 28 }, { wch: 10 }, { wch: 22 }];
+    ws2['!rows'] = [{ hpt: 20 }];
     XLSX.utils.book_append_sheet(workbook, ws2, 'Rate Calculator');
 
     XLSX.writeFile(workbook, `Ratable_Analysis_${jobData.job_name}_${new Date().toISOString().split('T')[0]}.xlsx`);
