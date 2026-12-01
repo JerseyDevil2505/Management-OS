@@ -111,18 +111,24 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                        localCurrentYear.class_4_count +
                        localCurrentYear.class_6_count;
 
+    const totalAbatements = localCurrentYear.class_1_abatements +
+                            localCurrentYear.class_2_abatements +
+                            localCurrentYear.class_4_abatements;
+
     const totalTotal = localCurrentYear.class_1_total +
                        localCurrentYear.class_2_total +
                        localCurrentYear.class_3a_total +
                        localCurrentYear.class_3b_total +
                        localCurrentYear.class_4_total +
-                       localCurrentYear.class_6_total;
+                       localCurrentYear.class_6_total -
+                       totalAbatements;
 
+    const class4Net = localCurrentYear.class_4_total - localCurrentYear.class_4_abatements;
     const commercialBasePct = totalTotal > 0
-      ? (localCurrentYear.class_4_total / totalTotal) * 100
+      ? (class4Net / totalTotal) * 100
       : 0;
 
-    return { totalCount, totalTotal, commercialBasePct };
+    return { totalCount, totalTotal, totalAbatements, commercialBasePct };
   }, [localCurrentYear]);
 
   // Get previous projected values for delta tracking
@@ -417,18 +423,18 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
       ['Current Ratable Base', '', '', '', 'Projected Ratable Base', '', '', '', 'DIFFERENCE'],
       ['', 'Count', 'AVG ASMT', 'AVG TAX', '', 'Count', 'AVG ASMT', 'AVG TAX', ''],
       ['Class 1', localCurrentYear.class_1_count, '', '', 'Class 1', projectedRatableBase['1'].count, '', '', ''],
-      ['Abatements', localCurrentYear.class_1_abatements, '', '', 'Abatements', 0, '', '', ''],
+      ['Abatements', '', -localCurrentYear.class_1_abatements, '', 'Abatements', 0, '', '', ''],
       ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
       ['', '', localCurrentYear.class_1_total, '', '', '', projectedRatableBase['1'].total, '', ''],
       ['Class 2', localCurrentYear.class_2_count, '', '', 'Class 2', projectedRatableBase['2'].count, '', '', ''],
-      ['Abatements', localCurrentYear.class_2_abatements, '', '', 'Abatements', 0, '', '', ''],
+      ['Abatements', '', -localCurrentYear.class_2_abatements, '', 'Abatements', 0, '', '', ''],
       ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
       ['', '', localCurrentYear.class_2_total, '', '', '', projectedRatableBase['2'].total, '', ''],
       ['Class 3A\'s', localCurrentYear.class_3a_count, '', '', 'Class 3A\'s', projectedRatableBase['3A'].count, '', '', ''],
       ['Class 3A\'s (NET)', '', localCurrentYear.class_3a_total, '', 'Class 3A\'s (NET)', '', projectedRatableBase['3A'].total, '', ''],
       ['Class 3B\'s', localCurrentYear.class_3b_count, '', '', 'Class 3B\'s', projectedRatableBase['3B'].count, '', '', ''],
       ['Class 4A,B,C', localCurrentYear.class_4_count, '', '', 'Class 4A,B,C', projectedRatableBase['4ABC'].count, '', '', ''],
-      ['Abatements', localCurrentYear.class_4_abatements, '', '', 'Abatements', 0, '', '', ''],
+      ['Abatements', '', -localCurrentYear.class_4_abatements, '', 'Abatements', 0, '', '', ''],
       ['Adjusted Abatements', 0, '', '', 'Adjusted Abatements', 0, '', '', ''],
       ['Class 4\'s (NET)', '', localCurrentYear.class_4_total, '', 'Class 4\'s (NET)', '', projectedRatableBase['4ABC'].total, '', ''],
       ['6A,B,C', localCurrentYear.class_6_count, '0 (Not/After Ratio Applied)', '', '6A,B,C', projectedRatableBase['6ABC'].count, '0 (Not/After Ratio Applied)', '', ''],
@@ -602,13 +608,13 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                     </div>
                     <div className="grid grid-cols-3 gap-2 items-center text-xs text-gray-600 pl-4">
                       <div className="py-1">Abatements</div>
+                      <div></div>
                       <input
                         type="text"
-                        value={formatCount(localCurrentYear.class_1_abatements)}
+                        value={formatAvgAsmt(localCurrentYear.class_1_abatements)}
                         onChange={(e) => handleLocalCurrentYearChange('class_1_abatements', e.target.value)}
-                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6"
+                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6 text-red-600"
                       />
-                      <div></div>
                     </div>
                   </div>
 
@@ -631,13 +637,13 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                     </div>
                     <div className="grid grid-cols-3 gap-2 items-center text-xs text-gray-600 pl-4">
                       <div className="py-1">Abatements</div>
+                      <div></div>
                       <input
                         type="text"
-                        value={formatCount(localCurrentYear.class_2_abatements)}
+                        value={formatAvgAsmt(localCurrentYear.class_2_abatements)}
                         onChange={(e) => handleLocalCurrentYearChange('class_2_abatements', e.target.value)}
-                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6"
+                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6 text-red-600"
                       />
-                      <div></div>
                     </div>
                   </div>
 
@@ -694,13 +700,13 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                     </div>
                     <div className="grid grid-cols-3 gap-2 items-center text-xs text-gray-600 pl-4">
                       <div className="py-1">Abatements</div>
+                      <div></div>
                       <input
                         type="text"
-                        value={formatCount(localCurrentYear.class_4_abatements)}
+                        value={formatAvgAsmt(localCurrentYear.class_4_abatements)}
                         onChange={(e) => handleLocalCurrentYearChange('class_4_abatements', e.target.value)}
-                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6"
+                        className="text-xs text-right px-2 py-0.5 border border-gray-300 rounded h-6 text-red-600"
                       />
-                      <div></div>
                     </div>
                   </div>
 
@@ -729,6 +735,11 @@ const RatableComparisonTab = ({ jobData, properties, onUpdateJobCache, updateJob
                     </div>
                     <div className="text-base text-right px-2 py-1 bg-gray-100 rounded border border-gray-300">
                       {formatAvgAsmt(currentYearCalculatedTotals.totalTotal)}
+                      {currentYearCalculatedTotals.totalAbatements > 0 && (
+                        <div className="text-[10px] font-normal text-gray-500">
+                          net of {formatAvgAsmt(currentYearCalculatedTotals.totalAbatements)} abatements
+                        </div>
+                      )}
                     </div>
                   </div>
 
