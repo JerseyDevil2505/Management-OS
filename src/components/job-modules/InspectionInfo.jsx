@@ -1,8 +1,155 @@
-import React, { useMemo, useState } from 'react';
-import { Database, CheckCircle, AlertCircle, TrendingUp, Users, FileText, Home, Calendar, FileDown } from 'lucide-react';
-import { parseDateLocal, formatDateLocalYMD } from '../../lib/supabaseClient';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Database, CheckCircle, AlertCircle, TrendingUp, Users, FileText, Home, Calendar, FileDown, Settings, Save } from 'lucide-react';
+import * as XLSX from 'xlsx-js-style';
+import { supabase, parseDateLocal, formatDateLocalYMD } from '../../lib/supabaseClient';
+
+const SETUP_CATEGORIES = [
+  { key: 'entry', label: 'Entry (Interior)' },
+  { key: 'estimation', label: 'Estimated' },
+  { key: 'refusal', label: 'Refused' }
+];
+
+const STATUS_ORDER = ['Interior', 'Estimated', 'Other', 'Refused', 'Not Inspected'];
+
+// BRT pads codes ('01'), Microsystems doesn't ('1'); compare numerics without leading zeros.
+const normCode = (c) => {
+  const s = String(c ?? '').trim().toUpperCase();
+  return /^\d+$/.test(s) ? String(parseInt(s, 10)) : s;
+};
+
+const extractInfoByCodes = (codeDefs, vendor) => {
+  if (!codeDefs) return [];
+  const codes = [];
+  if (vendor === 'Microsystems') {
+    const fieldCodes = codeDefs.field_codes?.['140'];
+    if (fieldCodes) {
+      Object.entries(fieldCodes).forEach(([code, data]) => {
+        codes.push({ code, description: data?.description || '' });
+      });
+    } else if (codeDefs.flat_lookup) {
+      Object.entries(codeDefs.flat_lookup).forEach(([key, description]) => {
+        if (key.startsWith('140') && key.length > 3) {
+          const code = key.substring(3).trim().split(/\s+/)[0];
+          if (code) codes.push({ code, description });
+        }
+      });
+    }
+  } else {
+    const residential = (codeDefs.sections || codeDefs)?.['Residential'];
+    let infoBySection = null;
+    if (residential) {
+      Object.values(residential).forEach(section => {
+        if (section?.KEY === '53' || section?.DATA?.VALUE?.includes('INFO')) infoBySection = section;
+      });
+    }
+    if (infoBySection?.MAP) {
+      Object.values(infoBySection.MAP).forEach(item => {
+        if (item?.DATA?.VALUE) codes.push({ code: item.KEY || item.DATA.KEY, description: item.DATA.VALUE });
+      });
+    }
+  }
+  return codes;
+};
+
+const suggestCategory = (description) => {
+  const d = String(description || '').toUpperCase();
+  if (d.includes('REFUS')) return 'refusal';
+  if (/INT\.?\s*INSP:?\s*NO/.test(d)) return '';
+  if (/\bEST/.test(d)) return 'estimation';
+  if (/INTERIOR|INT\.?\s*INSP|OWNER|SPOUSE|TENANT|AGENT/.test(d)) return 'entry';
+  return '';
+};
 
 const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
+  const vendorType = jobData?.vendor_type || 'BRT';
+
+  // Read the setup fresh: JobContainer's jobData is cached for the whole session.
+  const [savedConfig, setSavedConfig] = useState(null);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [editingSetup, setEditingSetup] = useState(false);
+  const [draftAssign, setDraftAssign] = useState({});
+  const [savingSetup, setSavingSetup] = useState(false);
+  const [setupError, setSetupError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (!jobData?.id) return;
+      const { data, error } = await supabase
+        .from('jobs')
+        .select('infoby_category_config')
+        .eq('id', jobData.id)
+        .single();
+      if (cancelled) return;
+      setSavedConfig(error ? (jobData?.infoby_category_config || {}) : (data?.infoby_category_config || {}));
+      setConfigLoaded(true);
+    };
+    load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobData?.id]);
+
+  const infoByCodes = useMemo(
+    () => extractInfoByCodes(jobData?.parsed_code_definitions, vendorType),
+    [jobData?.parsed_code_definitions, vendorType]
+  );
+
+  const codeDescriptions = useMemo(() => {
+    const map = {};
+    infoByCodes.forEach(c => { map[normCode(c.code)] = c.description; });
+    return map;
+  }, [infoByCodes]);
+
+  const isConfigured = !!savedConfig && SETUP_CATEGORIES.some(c => (savedConfig[c.key] || []).length > 0);
+  const showSetup = configLoaded && (!isConfigured || editingSetup);
+
+  useEffect(() => {
+    if (!showSetup) return;
+    const next = {};
+    infoByCodes.forEach(({ code, description }) => {
+      if (isConfigured) {
+        const n = normCode(code);
+        const hit = ['refusal', 'entry', 'estimation'].find(k => (savedConfig[k] || []).some(c => normCode(c) === n));
+        next[code] = hit || '';
+      } else {
+        next[code] = suggestCategory(description);
+      }
+    });
+    setDraftAssign(next);
+    setSetupError('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSetup, infoByCodes]);
+
+  const saveSetup = async () => {
+    if (!jobData?.id) return;
+    setSavingSetup(true);
+    setSetupError('');
+    const chosen = { entry: [], estimation: [], refusal: [] };
+    Object.entries(draftAssign).forEach(([code, cat]) => { if (cat) chosen[cat].push(code); });
+    if (chosen.entry.length + chosen.estimation.length + chosen.refusal.length === 0) {
+      setSetupError('Assign at least one code before saving.');
+      setSavingSetup(false);
+      return;
+    }
+    // Shared with Production Tracker: keep its other categories intact.
+    const newConfig = {
+      ...(savedConfig || {}),
+      ...chosen,
+      vendor_type: vendorType,
+      last_updated: new Date().toISOString()
+    };
+    const { error } = await supabase
+      .from('jobs')
+      .update({ infoby_category_config: newConfig })
+      .eq('id', jobData.id);
+    setSavingSetup(false);
+    if (error) {
+      setSetupError(error.message || 'Could not save the setup.');
+      return;
+    }
+    setSavedConfig(newConfig);
+    setEditingSetup(false);
+  };
   // Year filter — gates everything on inspection_measure_date year so a measure
   // done in a prior year doesn't count toward this year's entry rate (matches
   // how the state audits annual reassessment compliance).
@@ -37,8 +184,8 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
     const refusalCodes = [];
 
     // First try to get from infoby_category_config (ProductionTracker)
-    if (jobData?.infoby_category_config?.refusal) {
-      return jobData.infoby_category_config.refusal;
+    if (savedConfig?.refusal) {
+      return savedConfig.refusal;
     }
 
     // Otherwise extract from parsed_code_definitions (code file)
@@ -114,7 +261,7 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
     let improvedInteriorEntries = 0;  // same, restricted to improved properties
     const residentialEntryDates = [];
     let mostRecentInteriorEntry = null;
-    const entryCodes = jobData?.infoby_category_config?.entry || [];
+    const entryCodes = savedConfig?.entry || [];
     const byClass = {};
     const byVCS = {};
     const missingInspections = [];
@@ -151,17 +298,9 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
       const hasListDate = prop.inspection_list_date;
       const hasEntry = hasListBy && hasListDate;
 
-      // Refusal check - use vendor-specific code field
-      let hasRefusal = false;
-      if (vendor === 'Microsystems') {
-        // Microsystems: check info_by_code
-        const infoByCode = prop.info_by_code;
-        hasRefusal = infoByCode && refusalCodes.includes(infoByCode);
-      } else {
-        // BRT (default): check inspection_info_by field
-        const infoByCode = prop.inspection_info_by;
-        hasRefusal = infoByCode && refusalCodes.includes(infoByCode);
-      }
+      // Both vendors' processors store the info-by code in inspection_info_by.
+      const infoByCode = prop.inspection_info_by;
+      const hasRefusal = infoByCode && refusalCodes.includes(infoByCode);
 
       // Improved property = has improvement value > 0
       const improvementValue = parseFloat(prop.values_cama_improvement || prop.values_mod_improvement || 0);
@@ -213,7 +352,7 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
 
         // Interior-entry tally: only when info_by_code is in the configured entry category.
         // If no entry codes are configured, treat any non-refusal listing as interior.
-        const infoByForInterior = vendor === 'Microsystems' ? prop.info_by_code : prop.inspection_info_by;
+        const infoByForInterior = prop.inspection_info_by;
         const isInteriorEntry = entryCodes.length > 0
           ? (infoByForInterior && entryCodes.includes(infoByForInterior))
           : true;
@@ -245,7 +384,7 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
 
           // Most recent interior entry uses list_date
           if (hasListDate) {
-            const infoByCode = vendor === 'Microsystems' ? prop.info_by_code : prop.inspection_info_by;
+            const infoByCode = prop.inspection_info_by;
             // If entry codes are configured, use them; otherwise any entry counts
             const isInterior = entryCodes.length > 0
               ? (infoByCode && entryCodes.includes(infoByCode))
@@ -325,7 +464,106 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
       avgInspectionDate,
       mostRecentInteriorEntry
     };
-  }, [yearFilteredProperties, refusalCodes, vendor, jobData]);
+  }, [yearFilteredProperties, refusalCodes, vendor, jobData, savedConfig]);
+
+  // Latest inspection_data row per parcel (Production Tracker jobs only) wins over the file fields.
+  const inspectionOverlay = useMemo(() => {
+    const map = new Map();
+    (inspectionData || []).forEach(row => {
+      const key = row.property_composite_key;
+      if (!key) return;
+      const prev = map.get(key);
+      if (!prev || (row.file_version || 0) >= (prev.file_version || 0)) map.set(key, row);
+    });
+    return map;
+  }, [inspectionData]);
+
+  // Report scope: improved main-card parcels with building class > 10.
+  const statusParcels = useMemo(() => {
+    if (!isConfigured) return [];
+    const sets = {};
+    ['entry', 'estimation', 'refusal'].forEach(k => {
+      sets[k] = new Set((savedConfig[k] || []).map(normCode));
+    });
+    return (properties || [])
+      .filter(p => p._isMainCard !== false)
+      .filter(p => parseFloat(p.values_cama_improvement || p.values_mod_improvement || 0) > 0)
+      .filter(p => parseInt(p.asset_building_class, 10) > 10)
+      .map(p => {
+        const insp = inspectionOverlay.get(p.property_composite_key);
+        const measureBy = (insp ? insp.measure_by : p.inspection_measure_by) || '';
+        const measureDate = (insp ? insp.measure_date : p.inspection_measure_date) || null;
+        const listBy = (insp ? insp.list_by : p.inspection_list_by) || '';
+        const listDate = (insp ? insp.list_date : p.inspection_list_date) || null;
+        const infoBy = String((insp ? insp.info_by_code : p.inspection_info_by) || '').trim();
+        const n = normCode(infoBy);
+        let status;
+        if (infoBy && sets.refusal.has(n)) status = 'Refused';
+        else if (infoBy && sets.entry.has(n)) status = 'Interior';
+        else if (infoBy && sets.estimation.has(n)) status = 'Estimated';
+        else if (infoBy || measureDate || listBy.trim()) status = 'Other';
+        else status = 'Not Inspected';
+        const md = measureDate ? parseDateLocal(measureDate) : null;
+        return {
+          block: p.property_block || '',
+          lot: p.property_lot || '',
+          qualifier: p.property_qualifier || '',
+          card: p.property_addl_card || '',
+          location: p.property_location || '',
+          owner: p.owner_name || '',
+          propertyClass: p.property_m4_class || '',
+          buildingClass: p.asset_building_class || '',
+          measureBy: measureBy.trim(),
+          measureDate,
+          listBy: listBy.trim(),
+          listDate,
+          infoBy,
+          infoByDescription: infoBy ? (codeDescriptions[n] || '') : '',
+          interior: status === 'Interior',
+          status,
+          year: md && !Number.isNaN(md.getFullYear()) ? md.getFullYear() : null,
+          overrideReason: insp?.override_applied ? (insp.override_reason || 'Override') : ''
+        };
+      });
+  }, [properties, isConfigured, savedConfig, inspectionOverlay, codeDescriptions]);
+
+  const filteredStatusParcels = useMemo(() => {
+    if (selectedYear === 'all' || !selectedYear) return statusParcels;
+    const target = parseInt(selectedYear, 10);
+    return statusParcels.filter(p => p.year === target);
+  }, [statusParcels, selectedYear]);
+
+  const statusSummary = useMemo(() => {
+    const counts = Object.fromEntries(STATUS_ORDER.map(s => [s, 0]));
+    filteredStatusParcels.forEach(p => { counts[p.status]++; });
+    return { total: filteredStatusParcels.length, counts };
+  }, [filteredStatusParcels]);
+
+  // Always all years, so each year's row can be compared side by side.
+  const statusByYear = useMemo(() => {
+    const rows = {};
+    statusParcels.forEach(p => {
+      const key = p.year ?? 'No Date';
+      if (!rows[key]) rows[key] = { year: key, total: 0, ...Object.fromEntries(STATUS_ORDER.map(s => [s, 0])) };
+      rows[key].total++;
+      rows[key][p.status]++;
+    });
+    return Object.values(rows).sort((a, b) => {
+      if (a.year === 'No Date') return 1;
+      if (b.year === 'No Date') return -1;
+      return b.year - a.year;
+    });
+  }, [statusParcels]);
+
+  const pct = (n, d) => (d > 0 ? `${((n / d) * 100).toFixed(1)}%` : '0.0%');
+
+  const setupCodeLines = SETUP_CATEGORIES.map(({ key, label }) => {
+    const list = (savedConfig?.[key] || []).map(c => {
+      const desc = codeDescriptions[normCode(c)];
+      return desc ? `${c} ${desc}` : String(c);
+    });
+    return [label, list.length ? list.join(', ') : '—'];
+  });
 
   const sortedClasses = Object.entries(metrics.byClass)
     .sort(([a], [b]) => a.localeCompare(b));
@@ -458,6 +696,63 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
       didParseCell: (data) => { if (data.section !== 'body') return; }
     });
 
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(17, 24, 39);
+    doc.text('Inspection Status — Improved, Building Class > 10', margin, doc.lastAutoTable.finalY + 22);
+
+    autoTable(doc, {
+      head: [['Status', 'Parcels', '% of Total']],
+      body: [
+        ...STATUS_ORDER.map(s => [s, statusSummary.counts[s].toLocaleString(), pct(statusSummary.counts[s], statusSummary.total)]),
+        ['Total', statusSummary.total.toLocaleString(), statusSummary.total ? '100.0%' : '0.0%']
+      ],
+      startY: doc.lastAutoTable.finalY + 28,
+      margin: { left: margin, right: margin },
+      styles: { fontSize: 9, cellPadding: 5, lineColor: [220, 220, 220], lineWidth: 0.5 },
+      headStyles: { fillColor: lojikBlue, textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 220 }, 1: { halign: 'right' }, 2: { halign: 'right' } },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === STATUS_ORDER.length) data.cell.styles.fontStyle = 'bold';
+      }
+    });
+
+    autoTable(doc, {
+      head: [['Info-By Setup', 'Codes']],
+      body: setupCodeLines,
+      startY: doc.lastAutoTable.finalY + 10,
+      margin: { left: margin, right: margin },
+      styles: { fontSize: 8, cellPadding: 4, lineColor: [220, 220, 220], lineWidth: 0.5 },
+      headStyles: { fillColor: [107, 114, 128], textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 120 } }
+    });
+
+    if (statusByYear.length > 0) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.setTextColor(17, 24, 39);
+      doc.text('By Inspection Year (measure date, all years)', margin, doc.lastAutoTable.finalY + 22);
+
+      autoTable(doc, {
+        head: [['Year', 'Parcels', ...STATUS_ORDER, 'Interior %']],
+        body: statusByYear.map(r => [
+          String(r.year),
+          r.total.toLocaleString(),
+          ...STATUS_ORDER.map(s => r[s].toLocaleString()),
+          pct(r.Interior, r.total)
+        ]),
+        startY: doc.lastAutoTable.finalY + 28,
+        margin: { left: margin, right: margin },
+        styles: { fontSize: 9, cellPadding: 5, lineColor: [220, 220, 220], lineWidth: 0.5 },
+        headStyles: { fillColor: lojikBlue, textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center' },
+        columnStyles: {
+          0: { fontStyle: 'bold' },
+          1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' },
+          5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }
+        }
+      });
+    }
+
     // Property class breakdown
     const classBody = sortedClasses.map(([cls, data]) => {
       const rate = data.total > 0 ? ((data.inspected / data.total) * 100).toFixed(1) : '0.0';
@@ -558,6 +853,85 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
     doc.save(filename);
   };
 
+  const exportExcel = () => {
+    if (statusParcels.length === 0) return;
+
+    const yearLbl = selectedYear === 'all' ? 'All Years' : String(selectedYear);
+    const jobName = jobData?.job_name || jobData?.name || 'Job';
+    const headerStyle = {
+      font: { bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { fgColor: { rgb: '0066CC' } },
+      alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+      border: { bottom: { style: 'thin', color: { rgb: '999999' } } }
+    };
+    const boldStyle = { font: { bold: true } };
+    const fmt = (d) => {
+      if (!d) return '';
+      const dt = parseDateLocal(d);
+      return dt ? dt.toLocaleDateString('en-US') : '';
+    };
+    const styleRow = (ws, rowIdx, colCount, style) => {
+      for (let c = 0; c < colCount; c++) {
+        const ref = XLSX.utils.encode_cell({ r: rowIdx, c });
+        if (ws[ref]) ws[ref].s = style;
+      }
+    };
+
+    const summaryAoa = [
+      ['Inspection Info Report'],
+      ['Job', `${jobName}${jobData?.ccdd_code ? ` (${jobData.ccdd_code})` : ''}`],
+      ['Year', yearLbl],
+      ['Scope', 'Improved, building class > 10, main card'],
+      ['Generated', new Date().toLocaleDateString('en-US')],
+      [],
+      ['Status', 'Parcels', '% of Total'],
+      ...STATUS_ORDER.map(s => [s, statusSummary.counts[s], pct(statusSummary.counts[s], statusSummary.total)]),
+      ['Total', statusSummary.total, statusSummary.total ? '100.0%' : '0.0%'],
+      [],
+      ['Info-By Setup', 'Codes'],
+      ...setupCodeLines
+    ];
+    const wsSummary = XLSX.utils.aoa_to_sheet(summaryAoa);
+    wsSummary['A1'].s = { font: { bold: true, sz: 14 } };
+    styleRow(wsSummary, 6, 3, headerStyle);
+    styleRow(wsSummary, 7 + STATUS_ORDER.length, 3, boldStyle);
+    styleRow(wsSummary, 9 + STATUS_ORDER.length, 2, headerStyle);
+    wsSummary['!cols'] = [{ wch: 26 }, { wch: 60 }, { wch: 12 }];
+
+    const yearHeader = ['Year', 'Parcels', ...STATUS_ORDER, 'Interior %'];
+    const yearAoa = [
+      yearHeader,
+      ...statusByYear.map(r => [String(r.year), r.total, ...STATUS_ORDER.map(s => r[s]), pct(r.Interior, r.total)])
+    ];
+    const wsYear = XLSX.utils.aoa_to_sheet(yearAoa);
+    styleRow(wsYear, 0, yearHeader.length, headerStyle);
+    wsYear['!cols'] = yearHeader.map((h, i) => ({ wch: i === 0 ? 10 : 13 }));
+
+    const parcelHeader = ['Block', 'Lot', 'Qual', 'Card', 'Location', 'Owner', 'Class', 'Bldg Class',
+      'Measure By', 'Measure Date', 'List By', 'List Date', 'Info By', 'Info By Description',
+      'Interior', 'Status', 'Inspection Year', 'Override'];
+    const parcelAoa = [
+      parcelHeader,
+      ...filteredStatusParcels.map(p => [
+        p.block, p.lot, p.qualifier, p.card, p.location, p.owner, p.propertyClass, p.buildingClass,
+        p.measureBy, fmt(p.measureDate), p.listBy, fmt(p.listDate), p.infoBy, p.infoByDescription,
+        p.interior ? 'Y' : 'N', p.status, p.year ?? '', p.overrideReason
+      ])
+    ];
+    const wsParcels = XLSX.utils.aoa_to_sheet(parcelAoa);
+    styleRow(wsParcels, 0, parcelHeader.length, headerStyle);
+    wsParcels['!cols'] = [8, 8, 8, 6, 28, 28, 7, 10, 11, 12, 9, 12, 8, 22, 9, 14, 10, 18].map(wch => ({ wch }));
+    wsParcels['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: parcelAoa.length - 1, c: parcelHeader.length - 1 } }) };
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Summary');
+    XLSX.utils.book_append_sheet(wb, wsYear, 'By Year');
+    XLSX.utils.book_append_sheet(wb, wsParcels, 'Parcels');
+
+    const safeJob = jobName.replace(/[^a-z0-9]+/gi, '_');
+    XLSX.writeFile(wb, `Inspection_Status_${safeJob}_${yearLbl.replace(/\s+/g, '_')}_${formatDateLocalYMD(new Date()).replace(/-/g, '')}.xlsx`);
+  };
+
   if (!properties || properties.length === 0) {
     return (
       <div className="max-w-6xl mx-auto p-6">
@@ -571,6 +945,97 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
   }
 
   const yearLabel = selectedYear === 'all' ? 'All Years' : selectedYear;
+
+  if (!configLoaded) {
+    return (
+      <div className="max-w-6xl mx-auto p-6 text-sm text-gray-500">Loading info-by setup…</div>
+    );
+  }
+
+  if (showSetup) {
+    const counts = SETUP_CATEGORIES.reduce((acc, { key }) => {
+      acc[key] = Object.values(draftAssign).filter(v => v === key).length;
+      return acc;
+    }, {});
+    return (
+      <div className="max-w-4xl mx-auto p-6">
+        <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2 mb-1">
+          <Settings className="w-5 h-5 text-blue-600" />
+          Info-By Setup
+        </h2>
+        <p className="text-sm text-gray-600 mb-4">
+          Tell Inspection Info what each info-by code means for this town. Codes left as <span className="font-medium">None</span> count
+          as <span className="font-medium">Other</span> (inspected, no interior). Suggestions are pre-filled from the code descriptions — check them before saving.
+          {!isConfigured && ' This must be saved before Inspection Info can be shown.'}
+        </p>
+
+        {infoByCodes.length === 0 ? (
+          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 text-sm text-yellow-800">
+            No info-by codes were found in this job's code file. Upload the code file, then come back to this tab.
+          </div>
+        ) : (
+          <>
+            <div className="flex gap-2 mb-3 text-sm">
+              <span className="px-3 py-1 rounded bg-green-50 border border-green-200 text-green-800">Entry: {counts.entry}</span>
+              <span className="px-3 py-1 rounded bg-blue-50 border border-blue-200 text-blue-800">Estimated: {counts.estimation}</span>
+              <span className="px-3 py-1 rounded bg-red-50 border border-red-200 text-red-800">Refused: {counts.refusal}</span>
+            </div>
+            <div className="bg-white border rounded-lg overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr className="border-b">
+                    <th className="text-left py-2 px-3 text-gray-500">Code</th>
+                    <th className="text-left py-2 px-3 text-gray-500">Description</th>
+                    {SETUP_CATEGORIES.map(c => (
+                      <th key={c.key} className="text-center py-2 px-3 text-gray-500">{c.label}</th>
+                    ))}
+                    <th className="text-center py-2 px-3 text-gray-500">None</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {infoByCodes.map(({ code, description }) => (
+                    <tr key={code} className="border-b border-gray-100">
+                      <td className="py-2 px-3 font-medium">{code}</td>
+                      <td className="py-2 px-3 text-gray-700">{description}</td>
+                      {[...SETUP_CATEGORIES.map(c => c.key), ''].map(cat => (
+                        <td key={cat || 'none'} className="text-center py-2 px-3">
+                          <input
+                            type="radio"
+                            name={`infoby-${code}`}
+                            checked={(draftAssign[code] || '') === cat}
+                            onChange={() => setDraftAssign(prev => ({ ...prev, [code]: cat }))}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {setupError && <p className="text-sm text-red-600 mt-3">{setupError}</p>}
+            <div className="flex justify-end gap-2 mt-4">
+              {isConfigured && (
+                <button
+                  onClick={() => setEditingSetup(false)}
+                  className="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                onClick={saveSetup}
+                disabled={savingSetup}
+                className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50 flex items-center gap-2"
+              >
+                <Save className="w-4 h-4" />
+                {savingSetup ? 'Saving…' : 'Save Setup'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-6xl mx-auto p-6">
@@ -605,6 +1070,23 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
           >
             <FileDown className="w-4 h-4" />
             Export PDF
+          </button>
+          <button
+            onClick={exportExcel}
+            disabled={statusParcels.length === 0}
+            className="px-3 py-2 bg-green-600 text-white rounded-lg text-sm font-medium hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            title="Summary, by-year and parcel-level inspection status workbook"
+          >
+            <FileText className="w-4 h-4" />
+            Export Excel
+          </button>
+          <button
+            onClick={() => setEditingSetup(true)}
+            className="px-3 py-2 border border-gray-300 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-50 flex items-center gap-2"
+            title="Change which info-by codes count as entry, estimated or refused"
+          >
+            <Settings className="w-4 h-4" />
+            Info-By Setup
           </button>
         </div>
       </div>
@@ -712,6 +1194,56 @@ const InspectionInfo = ({ jobData, properties = [], inspectionData = [] }) => {
             />
           </div>
         </div>
+      </div>
+
+      <div className="bg-white rounded-lg border p-5 mb-8">
+        <h3 className="text-sm font-semibold text-gray-700 mb-1 uppercase tracking-wide">
+          Inspection Status — Improved, Building Class &gt; 10
+        </h3>
+        <p className="text-xs text-gray-500 mb-4">
+          {statusSummary.total.toLocaleString()} parcels ({yearLabel}). Status comes from the info-by setup.
+          {selectedYear !== 'all' && ' Not Inspected parcels have no measure date, so they only appear under All Years.'}
+        </p>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+          {[
+            { s: 'Interior', cls: 'border-green-200 text-green-700' },
+            { s: 'Estimated', cls: 'border-blue-200 text-blue-700' },
+            { s: 'Other', cls: 'border-gray-200 text-gray-700' },
+            { s: 'Refused', cls: 'border-red-200 text-red-700' },
+            { s: 'Not Inspected', cls: 'border-yellow-200 text-yellow-700' }
+          ].map(({ s, cls }) => (
+            <div key={s} className={`border-2 rounded-lg p-3 ${cls}`}>
+              <p className="text-xs text-gray-500">{s}</p>
+              <p className="text-2xl font-bold">{statusSummary.counts[s].toLocaleString()}</p>
+              <p className="text-xs text-gray-500">{pct(statusSummary.counts[s], statusSummary.total)}</p>
+            </div>
+          ))}
+        </div>
+        <h4 className="text-xs font-semibold text-gray-600 mb-2 uppercase tracking-wide">By Inspection Year (measure date, all years)</h4>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b">
+              <th className="text-left py-2 text-gray-500">Year</th>
+              <th className="text-right py-2 text-gray-500">Parcels</th>
+              {STATUS_ORDER.map(s => (
+                <th key={s} className="text-right py-2 text-gray-500">{s}</th>
+              ))}
+              <th className="text-right py-2 text-gray-500">Interior %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {statusByYear.map(r => (
+              <tr key={r.year} className="border-b border-gray-100">
+                <td className="py-2 font-medium">{r.year}</td>
+                <td className="text-right py-2">{r.total.toLocaleString()}</td>
+                {STATUS_ORDER.map(s => (
+                  <td key={s} className={`text-right py-2 ${s === 'Refused' ? 'text-red-600' : ''}`}>{r[s].toLocaleString()}</td>
+                ))}
+                <td className="text-right py-2 font-medium">{pct(r.Interior, r.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
