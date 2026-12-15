@@ -268,6 +268,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
   const [hideDirectorsRatio, setHideDirectorsRatio] = useState(() => readToggle('detailedExport_hideDirectorsRatio', false));
   const [hideWeightedValuation, setHideWeightedValuation] = useState(() => readToggle('detailedExport_hideWeightedValuation', false));
   const [includePhotos, setIncludePhotos] = useState(() => readToggle('detailedExport_includePhotos', true));
+  const [largePrint, setLargePrint] = useState(false);
   // Map preview defaults to expanded — easier to confirm the auto-zoom and
   // marker placement at a glance before exporting. Persisted toggle still
   // remembers the user's last choice across sessions.
@@ -280,6 +281,22 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
   useEffect(() => { try { localStorage.setItem('detailedExport_hideDirectorsRatio', String(hideDirectorsRatio)); } catch (e) {} }, [hideDirectorsRatio]);
   useEffect(() => { try { localStorage.setItem('detailedExport_hideWeightedValuation', String(hideWeightedValuation)); } catch (e) {} }, [hideWeightedValuation]);
   useEffect(() => { try { localStorage.setItem('detailedExport_includePhotos', String(includePhotos)); } catch (e) {} }, [includePhotos]);
+  // Large print is a per-job setting (stored on jobs) so it follows the job across users/browsers.
+  useEffect(() => {
+    if (!jobData?.id) return;
+    let cancelled = false;
+    supabase.from('jobs').select('cme_large_print').eq('id', jobData.id).single()
+      .then(({ data, error }) => {
+        if (!cancelled && !error) setLargePrint(data?.cme_large_print === true);
+      });
+    return () => { cancelled = true; };
+  }, [jobData?.id]);
+  const updateLargePrint = async (value) => {
+    setLargePrint(value);
+    if (!jobData?.id) return;
+    const { error } = await supabase.from('jobs').update({ cme_large_print: value }).eq('id', jobData.id);
+    if (error) console.warn('Could not save large print setting:', error.message);
+  };
   useEffect(() => { try { localStorage.setItem('detailedExport_mapExpanded', String(mapExpanded)); } catch (e) {} }, [mapExpanded]);
   const mapCaptureRef = useRef(null); // DOM ref for html2canvas capture
   // Appellant-supplied comps (loaded from appeal_log on modal open). Each
@@ -2348,6 +2365,29 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
 
     const headers = [['VCS', subjectHeader, ...compHeaders]];
 
+    // Large print trades the single-page grid for readability: the grid may
+    // continue onto extra pages (header redrawn), and adjustments move to their
+    // own line so they can't collide with the wider value text.
+    const gridFontSize = largePrint ? 9 : 6.5;
+    const gridCellPadding = largePrint ? 3 : 2;
+    const gridLabelWidth = largePrint ? 95 : 80;
+    const gridPageOpts = largePrint
+      ? {
+          margin: { top: margin + 55, left: margin, right: margin },
+          didDrawPage: (data) => { if (data.pageNumber > 1) addHeader(subjectBlockLot, true); }
+        }
+      : {};
+    const reserveAdjLine = (data) => {
+      if (!largePrint || data.section !== 'body') return;
+      const cellData = data.row.raw?.[data.column.index];
+      if (cellData && typeof cellData === 'object' && cellData.adjStr) {
+        data.cell.text = [String(cellData.content), ''];
+      }
+    };
+    const adjTextY = (cell) => (largePrint
+      ? cell.y + cell.height - gridCellPadding - 2
+      : cell.y + cell.height / 2 + 2);
+
     // Separate static and dynamic attributes
     const staticAttrs = visibleAttributes.filter(a => !a.isDynamic);
     const dynamicAttrs = visibleAttributes.filter(a => a.isDynamic);
@@ -2532,13 +2572,14 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
       body: staticRows,
       startY: margin + 50,
       margin: { left: margin, right: margin },
+      ...gridPageOpts,
       // fontSize/cellPadding tightened so the full static attribute set
       // (~30 rows + Net Adjustment + Adjusted Valuation) fits on a single
       // landscape page. Same values mirrored on the dynamic table below
       // so the two pages look visually consistent.
       styles: {
-        fontSize: 6.5,
-        cellPadding: 2,
+        fontSize: gridFontSize,
+        cellPadding: gridCellPadding,
         lineColor: [200, 200, 200],
         lineWidth: 0.5,
         valign: 'middle'
@@ -2550,7 +2591,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
         halign: 'center'
       },
       columnStyles: {
-        0: { fontStyle: 'bold', cellWidth: 80 },
+        0: { fontStyle: 'bold', cellWidth: gridLabelWidth },
         1: { fillColor: [255, 255, 230], halign: 'center' },
         2: { fillColor: [230, 242, 255], halign: 'center' },
         3: { fillColor: [230, 242, 255], halign: 'center' },
@@ -2562,6 +2603,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
         fillColor: [250, 250, 250]
       },
       didParseCell: function(data) {
+        reserveAdjLine(data);
         // Style Net Adjustment row
         if (data.row.raw && data.row.raw[0] === 'Net Adjustment') {
           data.cell.styles.fillColor = [240, 240, 240];
@@ -2587,7 +2629,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
         // cellData.content and need it unwrapped here.
         const cellData = data.row.raw?.[data.column.index];
         if (cellData && typeof cellData === 'object' && cellData.content) {
-          data.cell.text = [cellData.content];
+          data.cell.text = largePrint && cellData.adjStr ? [cellData.content, ''] : [cellData.content];
         }
       },
       didDrawCell: function(data) {
@@ -2601,13 +2643,13 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
         if (!cellData || typeof cellData !== 'object' || !cellData.adjStr) return;
         const color = cellData.adjAmount > 0 ? [34, 139, 34] : [220, 20, 60];
         const prevSize = doc.getFontSize();
-        doc.setFontSize(6.5);
+        doc.setFontSize(gridFontSize);
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(...color);
         doc.text(
           cellData.adjStr,
           data.cell.x + data.cell.width - 3,
-          data.cell.y + data.cell.height / 2 + 2,
+          adjTextY(data.cell),
           { align: 'right' }
         );
         doc.setFont('helvetica', 'normal');
@@ -2761,11 +2803,12 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
           body: dynamicRows,
           startY: margin + 65,
           margin: { left: margin, right: margin },
+          ...gridPageOpts,
           // Mirror the static-grid sizing so the two pages render with the
           // same row density and visual rhythm.
           styles: {
-            fontSize: 6.5,
-            cellPadding: 2,
+            fontSize: gridFontSize,
+        cellPadding: gridCellPadding,
             lineColor: [200, 200, 200],
             lineWidth: 0.5,
             valign: 'middle'
@@ -2777,7 +2820,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
             halign: 'center'
           },
           columnStyles: {
-            0: { fontStyle: 'bold', cellWidth: 80 },
+            0: { fontStyle: 'bold', cellWidth: gridLabelWidth },
             1: { fillColor: [255, 255, 230], halign: 'center' },
             2: { fillColor: [230, 242, 255], halign: 'center' },
             3: { fillColor: [230, 242, 255], halign: 'center' },
@@ -2786,6 +2829,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
             6: { fillColor: [230, 242, 255], halign: 'center' }
           },
           didParseCell: function(data) {
+            reserveAdjLine(data);
             if (data.row.raw && data.row.raw[0] === 'Net Adjustment') {
               data.cell.styles.fillColor = [240, 240, 240];
               data.cell.styles.fontStyle = 'bold';
@@ -2803,7 +2847,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
           willDrawCell: function(data) {
             const cellData = data.row.raw?.[data.column.index];
             if (cellData && typeof cellData === 'object' && cellData.content) {
-              data.cell.text = [cellData.content];
+              data.cell.text = largePrint && cellData.adjStr ? [cellData.content, ''] : [cellData.content];
             }
           },
           didDrawCell: function(data) {
@@ -2814,13 +2858,13 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
             if (!cellData || typeof cellData !== 'object' || !cellData.adjStr) return;
             const color = cellData.adjAmount > 0 ? [34, 139, 34] : [220, 20, 60];
             const prevSize = doc.getFontSize();
-            doc.setFontSize(6.5);
+            doc.setFontSize(gridFontSize);
             doc.setFont('helvetica', 'bold');
             doc.setTextColor(...color);
             doc.text(
               cellData.adjStr,
               data.cell.x + data.cell.width - 3,
-              data.cell.y + data.cell.height / 2 + 2,
+              adjTextY(data.cell),
               { align: 'right' }
             );
             doc.setFont('helvetica', 'normal');
@@ -3816,7 +3860,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
       setShowExportModal(false);
       setDetailedTabBracket(null);
     }
-  }, [allAttributes, rowVisibility, showAdjustments, subject, comps, result, editableProperties, editedAdjustments, recalculatedProjectedAssessment, getAdjustment, GARAGE_OPTIONS, jobData, marketLandData, allProperties, codeDefinitions, vendorType, includeMap, includePhotos, photoStripParcels, hideAppellantEvidence, hideDirectorsRatio, hideWeightedValuation, mapHasSubject, mapData, compDistances, appellantDistances, aggregatedSubject, aggregatedComps, applyGeocodePatch, miscRows, activeMiscRows, miscIsActive, assmtSource, getCurrentAssmt]);
+  }, [allAttributes, rowVisibility, showAdjustments, subject, comps, result, editableProperties, editedAdjustments, recalculatedProjectedAssessment, getAdjustment, GARAGE_OPTIONS, jobData, marketLandData, allProperties, codeDefinitions, vendorType, includeMap, includePhotos, photoStripParcels, hideAppellantEvidence, hideDirectorsRatio, hideWeightedValuation, mapHasSubject, mapData, compDistances, appellantDistances, aggregatedSubject, aggregatedComps, applyGeocodePatch, miscRows, activeMiscRows, miscIsActive, assmtSource, getCurrentAssmt, largePrint]);
 
   return (
     <div className="bg-white border border-gray-300 rounded-lg overflow-hidden">
@@ -4210,6 +4254,15 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
                     className="rounded border-white text-blue-600"
                   />
                   <span className="flex items-center gap-1">📷 Include Photos</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer text-white text-sm" title="Bigger font on the comparables grid; the grid may run onto a second page">
+                  <input
+                    type="checkbox"
+                    checked={largePrint}
+                    onChange={(e) => updateLargePrint(e.target.checked)}
+                    className="rounded border-white text-blue-600"
+                  />
+                  <span className="flex items-center gap-1">Large Print</span>
                 </label>
                 {/* Hide Appellant Evidence Toggle - some assessors prefer to package only the detailed grids */}
                 <label className="flex items-center gap-2 cursor-pointer text-white text-sm">
