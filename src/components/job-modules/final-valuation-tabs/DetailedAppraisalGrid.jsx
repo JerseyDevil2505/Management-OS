@@ -268,7 +268,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
   const [hideDirectorsRatio, setHideDirectorsRatio] = useState(() => readToggle('detailedExport_hideDirectorsRatio', false));
   const [hideWeightedValuation, setHideWeightedValuation] = useState(() => readToggle('detailedExport_hideWeightedValuation', false));
   const [includePhotos, setIncludePhotos] = useState(() => readToggle('detailedExport_includePhotos', true));
-  const [largePrint, setLargePrint] = useState(() => readToggle('detailedExport_largePrint', false));
+  const [largePrint, setLargePrint] = useState(false);
   // Map preview defaults to expanded — easier to confirm the auto-zoom and
   // marker placement at a glance before exporting. Persisted toggle still
   // remembers the user's last choice across sessions.
@@ -281,7 +281,22 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
   useEffect(() => { try { localStorage.setItem('detailedExport_hideDirectorsRatio', String(hideDirectorsRatio)); } catch (e) {} }, [hideDirectorsRatio]);
   useEffect(() => { try { localStorage.setItem('detailedExport_hideWeightedValuation', String(hideWeightedValuation)); } catch (e) {} }, [hideWeightedValuation]);
   useEffect(() => { try { localStorage.setItem('detailedExport_includePhotos', String(includePhotos)); } catch (e) {} }, [includePhotos]);
-  useEffect(() => { try { localStorage.setItem('detailedExport_largePrint', String(largePrint)); } catch (e) {} }, [largePrint]);
+  // Large print is a per-job setting (stored on jobs) so it follows the job across users/browsers.
+  useEffect(() => {
+    if (!jobData?.id) return;
+    let cancelled = false;
+    supabase.from('jobs').select('cme_large_print').eq('id', jobData.id).single()
+      .then(({ data, error }) => {
+        if (!cancelled && !error) setLargePrint(data?.cme_large_print === true);
+      });
+    return () => { cancelled = true; };
+  }, [jobData?.id]);
+  const updateLargePrint = async (value) => {
+    setLargePrint(value);
+    if (!jobData?.id) return;
+    const { error } = await supabase.from('jobs').update({ cme_large_print: value }).eq('id', jobData.id);
+    if (error) console.warn('Could not save large print setting:', error.message);
+  };
   useEffect(() => { try { localStorage.setItem('detailedExport_mapExpanded', String(mapExpanded)); } catch (e) {} }, [mapExpanded]);
   const mapCaptureRef = useRef(null); // DOM ref for html2canvas capture
   // Appellant-supplied comps (loaded from appeal_log on modal open). Each
@@ -2793,7 +2808,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
           // same row density and visual rhythm.
           styles: {
             fontSize: gridFontSize,
-            cellPadding: gridCellPadding,
+        cellPadding: gridCellPadding,
             lineColor: [200, 200, 200],
             lineWidth: 0.5,
             valign: 'middle'
@@ -4244,7 +4259,7 @@ const DetailedAppraisalGrid = ({ result, jobData, codeDefinitions, vendorType, a
                   <input
                     type="checkbox"
                     checked={largePrint}
-                    onChange={(e) => setLargePrint(e.target.checked)}
+                    onChange={(e) => updateLargePrint(e.target.checked)}
                     className="rounded border-white text-blue-600"
                   />
                   <span className="flex items-center gap-1">Large Print</span>
