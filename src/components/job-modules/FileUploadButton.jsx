@@ -2862,7 +2862,13 @@ const handleCodeFileUpdate = async () => {
             <div className="flex gap-3">
               <button
                 onClick={() => {
-                  // Skip normalization — just close Phase 2
+                  const ok = window.confirm(
+                    `Skip normalization for ${normResults.length} changed sale${normResults.length === 1 ? '' : 's'}?\n\n` +
+                    'Your sales decisions are already saved, but the normalized values will NOT be updated. ' +
+                    'These sales will keep their old normalized values until normalization is re-run from Market Analysis > Pre-Valuation.\n\n' +
+                    'To update them now, click Cancel, use "Auto: Keep Clean / Reject Flagged", then Save.'
+                  );
+                  if (!ok) return;
                   setShowNormReview(false);
                   addBatchLog('⏭️ Normalization review skipped by user', 'warning');
                   addNotification('⚠️ Normalization skipped — run manually from Market Analysis > Pre-Valuation', 'warning');
