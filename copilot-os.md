@@ -1516,6 +1516,6 @@ applied at fetch.
 
 **Fix.** `AssessorDashboard.loadAssessorData` only sets `loading` on first load (`hasLoadedOnceRef`). Later refreshes run in the background, so the upload modal and its review stay mounted. Don't reintroduce a full-page loading state on refresh in any component that hosts `FileUploadButton`.
 
-**Verify on first LOJIK upload after deploy.** Normalization Review appears and saves, and a new `comparison_modal` row shows up in `time_normalized_sales` for that job.
+**Verified 2026-12-23 on Riverton** (View As James Duda, dashboard Update File): the review stayed open and saved 6 seconds after upload. 6 decisions (5 keep / 1 reject) landed in `time_normalized_sales` as `comparison_modal` rows, and all 5 kept sales got `values_norm_time` in `property_market_analysis`.
 
 **Interim / data remediation.** Kept sales from dashboard uploads since 2026-08-17 have missing or stale normalized values. Clients should re-run normalization from **Market Analysis → Pre-Valuation** before running valuations. The masked-sale re-check itself did run, but its "new masked sale(s)" warning was lost with the modal, so run **Scan Masked Sales** (at least in Sales Pool) too.
