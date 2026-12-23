@@ -51,6 +51,7 @@ const AssessorDashboard = ({ user, onJobSelect, onDataUpdate, jobFreshness = {} 
   const [processingComplete, setProcessingComplete] = useState(false);
   const [processingResult, setProcessingResult] = useState(null);
   const isMountedRef = useRef(true);
+  const hasLoadedOnceRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -63,7 +64,9 @@ const AssessorDashboard = ({ user, onJobSelect, onDataUpdate, jobFreshness = {} 
 
   const loadAssessorData = async () => {
     try {
-      setLoading(true);
+      // Refreshes must not swap in the spinner: it unmounts the open upload
+      // modal and discards the post-upload Normalization Review.
+      if (!hasLoadedOnceRef.current) setLoading(true);
       const employeeId = user?.employeeData?.id;
       const primaryOrgId = user?.employeeData?.organization_id;
       if (!primaryOrgId) {
@@ -134,6 +137,7 @@ const AssessorDashboard = ({ user, onJobSelect, onDataUpdate, jobFreshness = {} 
     } catch (err) {
       console.error('Error loading assessor data:', err);
     } finally {
+      hasLoadedOnceRef.current = true;
       setLoading(false);
     }
   };
