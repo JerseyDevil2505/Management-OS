@@ -1505,3 +1505,17 @@ applied at fetch.
 - **Current EFA** in the built roster is a formula mirroring `Actual EFA` (which is seeded from the file EFA / stored override). Managers edit Actual EFA; Current EFA + Test sit beside Year Built as the eff-year ≥ year-built check (BRT Test reads Current EFA; Micro uses Eff Year). File-EFA drift is caught via the `Actual EFA` compare (Effective Age category).
 - **Last compare is persisted** (either mode): gzipped JSON at `roster-snapshots/<jobId>/last-compare.json.gz` + `job_settings` key `roster_compare_last`, overwritten by each compare and restored when the tab opens. Uploaded roster rows are trimmed to key + `MANAGER_COLUMNS` (all Build Merged Roster needs); `keyFn` is rebuilt from the saved headers.
 - **Merged roster** = a normal build from current data with changed cells highlighted yellow; in upload mode it keeps the manager's `Actual EFA`, `Exterior`, `Interior`, `Special` (`MANAGER_COLUMNS`). Hand edits to formulas (e.g. `ROUNDUP`) are not carried — formulas regenerate.
+
+### 16.12 Post-Upload Normalization Review on the Assessor Dashboard (Dec 2026)
+
+**Symptom.** After a source-file update, LOJIK jobs got no new `values_norm_time` for kept sales. PPA jobs were fine. Waterford, Springfield, Runnemede and Middlesex had no `decided_in: 'comparison_modal'` entries in `market_land_valuation.time_normalized_sales` since late July / early August (Runnemede never), while every recent PPA upload had one within seconds. PR #308 added a confirm to the Phase 2 **Skip** button on the theory that users were skipping. That was not the cause.
+
+**Ruled out.** RLS (LOJIK users' `employee_organizations` cover their jobs; `county_hpi_data` is readable by all authenticated users), HPI coverage (51 rows through 2025 for Camden / Burlington / Middlesex), and missing normalization config (all four have config and sales).
+
+**Cause.** LOJIK users update files from `AssessorDashboard` (standalone `FileUploadButton`, added 2026-08-17 in `5789b164`). `FileUploadButton` queues the Phase 2 Normalization Review, then calls `onFileProcessed` (`FileUploadButton.jsx:2088`). The dashboard's handler ran `loadAssessorData()`, which set `loading = true`, and the early `if (loading) return <spinner/>` unmounted the whole dashboard, including the upload modal, so the queued review was destroyed before it rendered. No error, no Skip, no save. In View As mode the dashboard's `user` prop is a new object every App render, so the App-level jobs reload re-ran `loadAssessorData` and hit the same path.
+
+**Fix.** `AssessorDashboard.loadAssessorData` only sets `loading` on first load (`hasLoadedOnceRef`). Later refreshes run in the background, so the upload modal and its review stay mounted. Don't reintroduce a full-page loading state on refresh in any component that hosts `FileUploadButton`.
+
+**Verify on first LOJIK upload after deploy.** Normalization Review appears and saves, and a new `comparison_modal` row shows up in `time_normalized_sales` for that job.
+
+**Interim / data remediation.** Kept sales from dashboard uploads since 2026-08-17 have missing or stale normalized values. Clients should re-run normalization from **Market Analysis → Pre-Valuation** before running valuations. The masked-sale re-check itself did run, but its "new masked sale(s)" warning was lost with the modal, so run **Scan Masked Sales** (at least in Sales Pool) too.
